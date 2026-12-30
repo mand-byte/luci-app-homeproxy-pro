@@ -40,8 +40,8 @@ LUCI_DEPENDS:= \
 	+ucode-mod-digest
 
 PKG_NAME:=luci-app-homeproxy
-PKG_VERSION:=28.10.1.14
-PKG_RELEASE:=50
+PKG_VERSION:=28.10.1.14.1
+PKG_RELEASE:=1
 
 LUCI_BASENAME:=homeproxy
 

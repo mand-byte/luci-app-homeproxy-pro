@@ -1,28 +1,46 @@
-<p align="center">
-  <img src="assets/daed-note.png" alt="转战 daed，值得研究 https://github.com/szwjp/daed" width="193" height="17">
-</p>
-
 <div align="center">
 
 # luci-app-homeproxy-pro
 
-**The modern ImmortalWrt proxy platform for ARM64 / AMD64**
-
-基于 sing-box 1.14 内核的现代代理平台 — 简洁、高效、开箱即用。
+基于 sing-box 1.14 内核的 OpenWrt / ImmortalWrt 代理平台
 
 </div>
 
-## 项目定位
+## 关于这个仓库
 
-本项目是试验性产品，对 [homeproxy](https://github.com/szwjp/luci-app-homeproxy) 架构重构版：以 sing-box **1.14** 内核为唯一目标，
-充分利用 1.14 引入的新特性，不再兼容 1.13 及更早内核。
+这是 [mand-byte](https://github.com/mand-byte) 自己维护的 fork，供自己的固件
+[AutoBuildOpenWrtImage](https://github.com/mand-byte/AutoBuildOpenWrtImage) 使用。
+
+代码来自 [szwjp/luci-app-homeproxy-pro](https://github.com/szwjp/luci-app-homeproxy-pro)
+v28.10.1.14-r50（提交 `9b9bf15`，2026-10-17）。它是
+[immortalwrt/homeproxy](https://github.com/immortalwrt/homeproxy) 的架构重构版，
+以 sing-box **1.14** 内核为唯一目标，不再兼容 1.13 及更早内核。
+感谢 szwjp、ImmortalWrt.org 和各位贡献者。
+
+### 和 szwjp 版的区别
+
+2026-12-30 起，版本号 `28.10.1.14.1`：
+
+- **修复 DNS 和节点互锁**：自定义路由模式下，如果解析节点域名的 DNS 服务器要经过这个节点
+  才能连上，节点和 DNS 会互相等待，重启或缓存过期后都连不上。现在生成配置时会沿着这条
+  依赖查一遍，只把互锁的节点改用“默认 DNS（由 WAN 下发）”解析，并在日志里写明是哪个
+  节点。其他能正常工作的选择不动。见 `generator/outbound.uc` 的 `guard_node_bootstrap()`。
+- **去掉内置的“系统 DNS”**：它问的是路由器自己的 dnsmasq，而 dnsmasq 又转发给 sing-box，
+  用来解析节点域名就会绕回来。旧配置里选了它的地方，升级时自动改成“默认 DNS（由 WAN
+  下发）”。影响：sing-box 自己不再能解析 `nas.lan` 这类局域网名字或 hosts 里的名字，
+  节点或 DNS 服务器的地址如果写的是这种名字，要改成 IP。局域网设备上网不受影响。
+- **默认 DNS 更稳**：WAN 接口不叫 `wan` 时，按默认路由找到正在用的上行接口；接口重新拨号后
+  会重新读取 DNS；跳过指向路由器自己的地址。
 
 ## 运行要求
 
 - **ImmortalWrt ≥ 25.12**（`apk` 或 `opkg` 均可安装）。
 - sing-box ≥ 1.14.0 是硬要求；低于 1.14 时服务拒绝启动并记录明确日志。
 
-## 与上游 szwjp/luci-app-homeproxy 对比
+## 与重构前的 homeproxy 对比
+
+以下是 szwjp 对照 [szwjp/luci-app-homeproxy](https://github.com/szwjp/luci-app-homeproxy) 写的，
+数字以 v28.10.1.14-r50 为准。
 
 ### 代码组织
 
@@ -94,8 +112,8 @@ ls bin/packages/<target>/<subtarget>/base/ | grep -i homeproxy
 应同时得到两个包：
 
 ```
-luci-app-homeproxy-28.10.1.14-r37.apk
-luci-i18n-homeproxy-zh-cn-28.10.1.14-r37.apk
+luci-app-homeproxy-28.10.1.14.1-r1.apk
+luci-i18n-homeproxy-zh-cn-28.10.1.14.1-r1.apk
 ```
 
 本包不编译 sing-box，固件须自带 1.14+，否则依赖解析失败。
@@ -103,14 +121,13 @@ luci-i18n-homeproxy-zh-cn-28.10.1.14-r37.apk
 ## 已知限制
 
 - **试验性**：不承诺 API/配置稳定，重大变更可能在 minor 版本里发生。
-- **真机实测单平台**：本仓库只在 x86-64 软路由上做过端到端验证。
+- **真机实测单平台**：szwjp 只在 x86-64 软路由上做过端到端验证；这个 fork 的改动目前只在模拟路由器里测过。
 - 本包不会编译 sing-box。系统固件必须自带 sing-box 1.14+;否则依赖解析直接失败。
 
 ## 贡献
 
-欢迎 issue / PR。架构边界规则是可执行的，固化在 `tests/arch-guard.sh`（PR 必跑，
-每条规则都注明对应的 guard）；架构层面的变更请先开 issue 讨论，避免在
-PR review 里来回拉扯。
+欢迎 PR。架构边界规则是可执行的，固化在 `tests/arch-guard.sh`（PR 必跑，
+每条规则都注明对应的 guard）。
 
 ## License
 
