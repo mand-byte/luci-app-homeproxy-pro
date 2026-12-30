@@ -506,13 +506,13 @@
 								"kind": "ListValue",
 								"name": "default_outbound_dns",
 								"title": "Default outbound DNS",
-								"description": "Default DNS server for resolving domain name in the server address.",
+								"description": "Default DNS server for resolving domain name in the server address. A node that this DNS server is reached through is resolved by the default DNS instead, and the log names it.",
 								"depends": [],
 								"values": [],
 								"subsection": null,
 								"props": {
 									"default": "default-dns",
-									"load": "fn(326:345de0db50cf)",
+									"load": "fn(283:308fa2b6240a)",
 									"rmempty": false
 								}
 							}
@@ -587,7 +587,7 @@
 								"kind": "ListValue",
 								"name": "domain_resolver",
 								"title": "Domain resolver",
-								"description": "For resolving domain name in the server address.",
+								"description": "For resolving domain name in the server address. If this DNS server is reached through the node itself, the default DNS is used instead, and the log says so.",
 								"depends": [
 									{
 										"node": "urltest",
@@ -597,7 +597,7 @@
 								"values": [],
 								"subsection": null,
 								"props": {
-									"load": "fn(356:d9c0755071ec)",
+									"load": "fn(313:5d70189af250)",
 									"modalonly": true
 								}
 							},
@@ -1321,7 +1321,7 @@
 								"values": [],
 								"subsection": null,
 								"props": {
-									"load": "fn(356:d9c0755071ec)",
+									"load": "fn(313:5d70189af250)",
 									"modalonly": true
 								}
 							},
@@ -1769,7 +1769,7 @@
 								"subsection": null,
 								"props": {
 									"default": "default-dns",
-									"load": "fn(326:345de0db50cf)",
+									"load": "fn(283:308fa2b6240a)",
 									"rmempty": false
 								}
 							},
@@ -2064,7 +2064,7 @@
 								"values": [],
 								"subsection": null,
 								"props": {
-									"load": "fn(384:9fa59da460cf)",
+									"load": "fn(341:ec5a5ee74989)",
 									"modalonly": true,
 									"validate": "fn(322:e76c15d647fc)"
 								}
@@ -2410,7 +2410,7 @@
 								"subsection": null,
 								"props": {
 									"editable": true,
-									"load": "fn(326:345de0db50cf)",
+									"load": "fn(283:308fa2b6240a)",
 									"rmempty": false
 								}
 							},

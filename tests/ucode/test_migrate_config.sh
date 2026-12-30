@@ -27,6 +27,7 @@
 #   routing_rule.outbound='block-out'     -> action='reject' (sb 1.11)
 #   server.auto_firewall='1'        -> per-server firewall='1'
 #   server.sniff_override           -> deleted (sb 1.11)
+#   'system-dns' in any DNS server choice -> 'default-dns'
 #
 # The cursor override flows through HP_MIGRATE_UCI_DIR (see the
 # comment at the top of migrate_config.uc); production keeps the
@@ -77,6 +78,29 @@ config dns_rule 'dr_stale'
 	option rule_set_ipcidr_match_source '1'
 config routing_rule 'rr_block'
 	option outbound 'block-out'
+config homeproxy 'routing'
+	option default_outbound_dns 'ds_default'
+config dns_server 'ds_name'
+	option type 'https'
+	option server 'dns.example.org'
+	option address_resolver 'system-dns'
+config dns_rule 'dr_system'
+	option server 'system-dns'
+	option action 'route'
+config dns_rule 'dr_any_out'
+	option enabled '1'
+	list outbound 'any-out'
+	list outbound 'rn_legacy'
+	option server 'system-dns'
+config routing_node 'rn_legacy'
+	option label 'system-dns'
+config routing_node 'rn_system'
+	option domain_resolver 'system-dns'
+config routing_node 'rn_custom'
+	option domain_resolver 'ds_default'
+config routing_rule 'rr_resolve'
+	option action 'resolve'
+	option resolve_server 'system-dns'
 config server 'srv_one'
 	option type 'shadowsocks'
 	option sniff_override '1'
@@ -164,6 +188,19 @@ fi
 
 if ! grep -q "option crontab '1'" "$SANDBOX/homeproxy"; then
 	echo "FAIL: migrate_config regressions: the crontab marker was not set after a successful edit"
+	FAILED=1
+fi
+
+# The default DNS server holds one value at a time and the fixture above needs it
+# for block-dns, so its system-dns case gets a configuration of its own.  Run
+# through the same staged migration, whose cursor takes the directory.
+mkdir -p "$WORK/system-dns"
+printf "config homeproxy 'dns'\n\toption default_server 'system-dns'\n" > "$WORK/system-dns/homeproxy"
+( cd "$STAGE" && ucode -L "$STAGE" migrate_config.uc "$WORK/system-dns" )
+if grep -q "option default_server 'default-dns'" "$WORK/system-dns/homeproxy"; then
+	echo "PASS: migrate_config regressions: the default DNS server leaves system-dns"
+else
+	echo "FAIL: migrate_config regressions: the default DNS server still reads system-dns"
 	FAILED=1
 fi
 

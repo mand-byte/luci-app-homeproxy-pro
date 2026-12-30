@@ -728,8 +728,10 @@ reload_service() {
 
 service_triggers() {
 	procd_add_reload_trigger "$CONF"
-	# `wan` is the logical name netifd and the firewall use on every target
-	# (a PPPoE uplink is `wan` at the logical layer, `pppoe-wan` only at the
-	# device layer), so this does not need a per-device lookup.
-	procd_add_interface_trigger "interface.*.up" wan /etc/init.d/$CONF reload
+	# The uplink coming back may bring another resolver, and default-dns has
+	# to follow it.
+	local network
+	for network in $(hp_net_wan_networks); do
+		procd_add_interface_trigger "interface.*.up" "$network" /etc/init.d/$CONF reload
+	done
 }

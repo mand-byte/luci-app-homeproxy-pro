@@ -344,7 +344,7 @@ function append_proxy_dns(config, dm, ctx) {
 /* Known DoH/DoT/DoQ hostnames and the IPs we should pin them to. The
  * table is consulted by append_custom_dns() to detect when a user
  * configured one of these encrypted upstreams; without the predefined
- * entry, the resolver itself has to be resolved through the system DNS,
+ * entry, the resolver itself has to be resolved through another DNS server,
  * and a DNS outage of any kind taken once out leaves the resolver
  * unreachable - a chicken-and-egg loop. The well-known sing-box reference
  * configuration ships the same table in a `type: 'hosts'` server, reached by
@@ -361,6 +361,13 @@ const KNOWN_ENCRYPTED_DNS_HOSTS = {
 	'one.one.one.one': ['1.1.1.1', '1.0.0.1']
 };
 
+/* The addresses a DNS server's host name is pinned to, or null when the name
+ * has to be looked up.  Also read by the bootstrap guard in outbound.uc, which
+ * follows such a lookup. */
+export function pinned_addresses(cfg) {
+	return (cfg.type in ['https', 'tls', 'quic']) ? (KNOWN_ENCRYPTED_DNS_HOSTS[cfg.server || ''] || null) : null;
+};
+
 /* --- custom routing-mode path (user-defined dns_server / dns_rule) ----- */
 
 function append_custom_dns(config, dm, ctx) {
@@ -370,22 +377,18 @@ function append_custom_dns(config, dm, ctx) {
 	 * server loop below can stamp `domain_resolver: 'hp-dns-hosts'` onto
 	 * them - sing-box only consults the hosts table for resolvers that
 	 * explicitly point at it, so the table is inert without the stamp. Without
-	 * it, the resolver still has to look up its own hostname through the
-	 * system DNS and the chicken-and-egg loop we are trying to break stays
+	 * it, the resolver still has to look up its own hostname through another
+	 * DNS server and the chicken-and-egg loop we are trying to break stays
 	 * open. */
 	let doh_predefined = null;
 	const doh_resolved_hosts = {};
 	for (let cfg in (dm.dns.servers || [])) {
-		if (!cfg.enabled)
-			continue;
-		if (cfg.type !== 'https' && cfg.type !== 'tls' && cfg.type !== 'quic')
-			continue;
-		const host = cfg.server;
-		if (!host || !KNOWN_ENCRYPTED_DNS_HOSTS[host])
+		const pinned = cfg.enabled ? pinned_addresses(cfg) : null;
+		if (!pinned)
 			continue;
 		if (!doh_predefined)
 			doh_predefined = {};
-		doh_predefined[host] = KNOWN_ENCRYPTED_DNS_HOSTS[host];
+		doh_predefined[cfg.server] = pinned;
 		doh_resolved_hosts[cfg.name] = true;
 	}
 	if (doh_predefined) {
@@ -580,11 +583,10 @@ function append_custom_dns(config, dm, ctx) {
 /* --- public entry ------------------------------------------------------ */
 
 /* The always-on DNS block. Every routing mode (proxy and custom) gets
- * default-dns (UDP via the WAN resolver) and system-dns (local, used as
- * a fallback). The routing-mode-specific builders push additional
- * servers/rules on top of this list. Keeping the common prefix here is
- * why the proxy-mode and custom-mode paths stay almost mirror images:
- * both branches see config.dns already populated. */
+ * default-dns (UDP via the WAN resolver). The routing-mode-specific builders
+ * push additional servers/rules on top of this list. Keeping the common
+ * prefix here is why the proxy-mode and custom-mode paths stay almost mirror
+ * images: both branches see config.dns already populated. */
 function initDns(config, ctx) {
 	/* sing-box refuses the combination outright:
 	 *   FATAL initialize DNS router: `optimistic` is conflict with `disable_cache`
@@ -601,11 +603,6 @@ function initDns(config, ctx) {
 				tag: 'default-dns',
 				type: 'udp',
 				server: ctx.wan_dns,
-				detour: ctx.self_mark ? 'direct-out' : null
-			},
-			{
-				tag: 'system-dns',
-				type: 'local',
 				detour: ctx.self_mark ? 'direct-out' : null
 			}
 		],

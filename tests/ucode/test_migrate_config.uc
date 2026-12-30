@@ -128,6 +128,21 @@ expect('srv_one.sniff_override deleted', uci.get('homeproxy', 'srv_one', 'sniff_
 /* server log_level introduced, defaults to 'warn'. */
 expect('server.log_level default', uci.get('homeproxy', 'server', 'log_level'), 'warn');
 
+/* --- system-dns ------------------------------------------------------- */
+
+/* The built-in system-dns server is gone; every option a DNS server can be
+ * chosen in moves to default-dns, including the two that only receive the
+ * reference from a legacy `outbound` DNS rule during this very run. */
+expect('routing.default_outbound_dns', uci.get('homeproxy', 'routing', 'default_outbound_dns'), 'default-dns');
+expect('rn_legacy.domain_resolver', uci.get('homeproxy', 'rn_legacy', 'domain_resolver'), 'default-dns');
+expect('rn_system.domain_resolver', uci.get('homeproxy', 'rn_system', 'domain_resolver'), 'default-dns');
+expect('ds_name.address_resolver', uci.get('homeproxy', 'ds_name', 'address_resolver'), 'default-dns');
+expect('dr_system.server', uci.get('homeproxy', 'dr_system', 'server'), 'default-dns');
+expect('rr_resolve.resolve_server', uci.get('homeproxy', 'rr_resolve', 'resolve_server'), 'default-dns');
+/* Neither another choice nor a label that happens to read the same moves. */
+expect('rn_custom.domain_resolver kept', uci.get('homeproxy', 'rn_custom', 'domain_resolver'), 'ds_default');
+expect('rn_legacy.label kept', uci.get('homeproxy', 'rn_legacy', 'label'), 'system-dns');
+
 /* --- migration bookkeeping -------------------------------------------- */
 
 /* the migration marker section must survive so the crontab cleanup

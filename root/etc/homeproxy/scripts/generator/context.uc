@@ -37,7 +37,47 @@
 
 'use strict';
 
-import { isEmpty, strToInt } from '../homeproxy.uc';
+import { isEmpty, isValidCIDR, strToInt } from '../homeproxy.uc';
+
+/* Pick the resolver default-dns sends its queries to from the interface list
+ * of `ubus call network.interface dump`; null when no uplink offers one that
+ * can be used, and build_context() then falls back to a public resolver.
+ *
+ * The interface named `wan` comes first.  A router whose uplink has another
+ * name is served by the interfaces that carry a default route, lowest metric
+ * first and IPv4 before IPv6: node names have to resolve through this server,
+ * so it has to be the one the uplink in use hands out.
+ *
+ * An address of the router itself is skipped (`option dns '127.0.0.1'` on wan,
+ * for a resolver running beside dnsmasq).  dnsmasq forwards to sing-box, so
+ * asking it from here would send every node lookup in a circle. */
+export function pick_wan_dns(interfaces) {
+	const own = {};
+	for (let iface in (interfaces || []))
+		for (let addr in [
+			...(iface['ipv4-address'] || []),
+			...(iface['ipv6-address'] || []),
+			...map(iface['ipv6-prefix-assignment'] || [], (p) => p['local-address'])
+		])
+			if (addr?.address)
+				own[addr.address] = true;
+
+	const usable = (server) => (isValidCIDR(server, 4) || isValidCIDR(server, 6))
+		&& !own[server] && !match(server, /^(127\.|0\.0\.0\.0$|::1?$|fe80:)/i);
+
+	const uplinks = filter(interfaces || [], (iface) => iface.up && iface.interface === 'wan');
+	for (let target in ['0.0.0.0', '::'])
+		push(uplinks, ...sort(filter(interfaces || [], (iface) => iface.up
+			&& length(filter(iface.route || [], (r) => r.target === target && r.mask === 0))),
+			(a, b) => (a.metric || 0) - (b.metric || 0)));
+
+	for (let iface in uplinks)
+		for (let server in (iface['dns-server'] || []))
+			if (usable(server))
+				return server;
+
+	return null;
+};
 
 /* Build the routing-mode-independent ctx the section builders consume.
  * Mode-dependent defaults are filled in here so each builder can stay a
@@ -57,8 +97,7 @@ export function build_context(dm, env) {
 		: dm.infra.udp_timeout;
 
 	/* self_mark is intentionally null for proxy_mode 'tun' only:
-	 * the DNS server detour (default-dns / system-dns / china-dns) is
-	 * gated on it, and the old generator kept the same code shape -
+	 * the DNS server detour (default-dns / china-dns) is gated on it, and the old generator kept the same code shape -
 	 * any non-empty string is truthy, so the test fixture's
 	 * self_mark='100' would leak a 'detour: direct-out' onto every
 	 * DNS server when proxy_mode is tun. removeBlankAttrs() then
@@ -219,7 +258,7 @@ export function build_context(dm, env) {
 		 * default_outbound from an earlier custom configuration therefore
 		 * switched a preset-mode router onto the custom branch with the
 		 * preset DNS builder bailing out (it keys off main_node) - the DNS
-		 * block then ended up with only default-dns/system-dns and no
+		 * block then ended up with only default-dns and no
 		 * main-dns/china-dns, the route block with leftover custom rules -
 		 * and the rule-set tags those rules reference are only built in
 		 * custom mode, so `sing-box check` rejected the whole generation.

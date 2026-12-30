@@ -731,7 +731,7 @@ fi
 # When the user configures a DoH
 # upstream against a known hostname, append_custom_dns emits a hosts-type
 # DNS server pinning that hostname to its real IPs.  Without it, the DoH
-# resolver itself has to be resolved through the system DNS, and a DNS
+# resolver itself has to be resolved through another DNS server, and a DNS
 # outage once over leaves the resolver unreachable (chicken-and-egg).
 # NOTE: the sed pattern matches `/test.srs'` (the trailing apostrophe is
 # part of the UCI literal), not `/test.srs` - run_case() substitutes
@@ -779,6 +779,34 @@ EOF
 		doh_name="$(printf '%s' "$doh_info" | awk '{print $2}')"
 		echo "PASS: custom-doh-fallback: $doh_count predefined entry/entries under hp-dns-hosts (sample: $doh_name)"
 	fi
+fi
+
+# The lock that used to survive until the next restart: every node name is looked
+# up through a DNS server that is dialled through the only node.  `sing-box check`
+# accepts it, so the case has to read the generated outbound: the node must be
+# resolved by default-dns, the user's DNS server must be left as configured, and
+# the log must name the node.  tests/ucode/test_node_bootstrap.uc has the shapes
+# this can take; this one proves the way from UCI to the final file.
+run_case custom-node-dns-lock "$ROOT/tests/fixtures/generators/custom.uci" generate_client.uc sing-box-c.json \
+	"s#option default_outbound_dns 'default-dns'#option default_outbound_dns 'ds_over'#;s#^[[:space:]]*option path .*/test.srs'#&\n\nconfig node 'n_jp'\n\toption label 'JP'\n\toption type 'shadowsocks'\n\toption address 'jp.example.net'\n\toption port '8388'\n\toption shadowsocks_encrypt_method 'aes-128-gcm'\n\toption password 'pw'\n\nconfig routing_node 'rn_jp'\n\toption enabled '1'\n\toption label 'rn-jp'\n\toption node 'n_jp'\n\nconfig dns_server 'ds_over'\n\toption enabled '1'\n\toption label 'overseas'\n\toption type 'tls'\n\toption server '8.8.8.8'\n\toption outbound 'rn_jp'#"
+
+cat > "$WORK/lock-check.uc" <<'EOF'
+'use strict';
+import { readfile } from 'fs';
+const config = json(readfile(ARGV[0]));
+const node = filter(config.outbounds, (o) => o.tag === 'cfg-n_jp-out')[0];
+const dns = filter(config.dns.servers, (d) => d.tag === 'cfg-ds_over-dns')[0];
+printf('%s %s %s\n', node?.domain_resolver?.server, dns?.detour, config.route.default_domain_resolver?.server);
+EOF
+lock_got="$(ucode "$WORK/lock-check.uc" "$WORK/custom-node-dns-lock/run/sing-box-c.json" 2>&1)"
+if [ "$lock_got" != "default-dns cfg-n_jp-out cfg-ds_over-dns" ]; then
+	echo "FAIL: custom-node-dns-lock: got '$lock_got' (node resolver, DNS detour, default resolver)"
+	FAILED=1
+elif ! grep -q "node 'rn-jp'.*'overseas'" "$WORK/custom-node-dns-lock/generate.err"; then
+	echo "FAIL: custom-node-dns-lock: the log does not name the node and the DNS server"
+	FAILED=1
+else
+	echo "PASS: custom-node-dns-lock: the node no longer depends on the DNS server behind it"
 fi
 
 # cn_ip_fallback default flipped to '1'
@@ -1072,8 +1100,8 @@ fi
 #    on ipv6_support. With ipv6_support='0' (client.uci's value),
 #    china-dns.strategy must be 'ipv4_only', not the pre-r28
 #    unconditional 'prefer_ipv6'. The generated JSON emits the dns
-#    servers in declaration order: default-dns, system-dns,
-#    main-dns, china-dns. After sing-box check, the array is intact.
+#    servers in declaration order: default-dns, main-dns,
+#    china-dns. After sing-box check, the array is intact.
 #    Each server entry has tag + domain_resolver.server + domain_resolver.strategy;
 #    we walk those lines via a sed window on the china-dns block.
 run_case china-dns-strategy-v6-off "$ROOT/tests/fixtures/generators/client.uci" generate_client.uc sing-box-c.json

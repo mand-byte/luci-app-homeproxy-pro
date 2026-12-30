@@ -29,6 +29,7 @@ import { lstat, mkdtemp, readfile, writefile } from 'fs';
 
 import { Loader } from './config/loader.uc';
 import { generate } from './generator/client.uc';
+import { pick_wan_dns } from './generator/context.uc';
 import { rule_set_tags } from './generator/common.uc';
 import { removeBlankAttrs, isEmpty, isValidCIDR, probeRuleSetFile, ruleSetFormatFromPath, shellQuote, udp_transport_verdict, validateRuleSetPath, validation, HP_DIR, RUN_DIR, UCICONFIG_DIR } from './homeproxy.uc';
 
@@ -166,7 +167,7 @@ function resolve_env(dm) {
 	const routing_mode = dm.general.routing_mode || 'bypass_mainland_china';
 	const ubus = connect();
 	const env = {
-		wan_dns: (ubus?.call('network.interface', 'status', {'interface': 'wan'}))?.['dns-server']?.[0],
+		wan_dns: pick_wan_dns((ubus?.call('network.interface', 'dump'))?.interface),
 		direct_domain_list: [],
 		proxy_domain_list: [],
 		/* Whether the generated mainland rule-set for IPv6 is on disk.

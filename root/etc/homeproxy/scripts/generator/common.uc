@@ -90,15 +90,12 @@ export function get_resolver(cfg, dm) {
 	if (isEmpty(cfg))
 		return null;
 
-	switch (cfg) {
-	case 'default-dns':
-	case 'system-dns':
+	if (cfg === 'default-dns')
 		return cfg;
-	default:
-		if (dm && !find_enabled((dm.dns || {}).servers, cfg))
-			die(sprintf("the DNS server '%s' does not exist or is disabled; check the rule that refers to it.", cfg));
-		return 'cfg-' + cfg + '-dns';
-	}
+
+	if (dm && !find_enabled((dm.dns || {}).servers, cfg))
+		die(sprintf("the DNS server '%s' does not exist or is disabled; check the rule that refers to it.", cfg));
+	return 'cfg-' + cfg + '-dns';
 };
 
 /* Resolve a UCI ruleset reference list (array of ruleset section names)

@@ -323,5 +323,15 @@ uci.foreach(uciconfig, uciserver, (cfg) => {
 		uci.delete(uciconfig, cfg['.name'], 'domain_strategy');
 });
 
+/* system-dns was removed from built-in dns servers.  It asked the router's own
+ * dnsmasq, which forwards to sing-box, so a node name looked up through it came
+ * straight back.  Last step on purpose: the ones above still move resolver
+ * references from one option to another. */
+uci.foreach(uciconfig, null, (cfg) => {
+	for (let option in ['default_server', 'default_outbound_dns', 'domain_resolver', 'address_resolver', 'resolve_server', 'server'])
+		if (cfg[option] === 'system-dns')
+			uci.set(uciconfig, cfg['.name'], option, 'default-dns');
+});
+
 if (!isEmpty(uci.changes(uciconfig)))
 	uci.commit(uciconfig);

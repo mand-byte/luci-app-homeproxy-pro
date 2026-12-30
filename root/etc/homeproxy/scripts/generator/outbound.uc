@@ -31,12 +31,13 @@
 
 'use strict';
 
-import { isEmpty, strToInt, strToBool, strToTime } from '../homeproxy.uc';
+import { isEmpty, isValidCIDR, strToInt, strToBool, strToTime } from '../homeproxy.uc';
 
 import { ConfigQuery } from '../config/model.uc';
 import { OutboundFactory, EndpointFactory } from '../config/adapter.uc';
 
 import { get_outbound, get_resolver } from './common.uc';
+import { pinned_addresses } from './dns.uc';
 
 /* --- single-endpoint / single-outbound builders ------------------------ */
 
@@ -220,12 +221,134 @@ function buildMainOutbounds(dm, config, ctx, direct_overrides) {
 	}
 }
 
+/* --- node bootstrap guard (custom mode) --------------------------------- */
+
+/* A node whose address is a host name has to be looked up before it can be
+ * dialled, and in custom mode the user picks the DNS server for that lookup:
+ * `default_outbound_dns` for every node, `domain_resolver` per routing node.
+ * Nothing stops that server from being reached through the very node it is
+ * supposed to look up:
+ *
+ *   node -> its name -> overseas DNS -> detour -> node
+ *
+ * sing-box accepts such a configuration (`check` passes) and then fails every
+ * dial with "DNS query loopback in transport[...]", unless the address happens
+ * to be in the cache already - so the router works until a restart or an
+ * expired record, and then neither the node nor the DNS comes back.
+ *
+ * The guard follows those edges for each node that was built and only steps in
+ * when the node's own lookup needs the node itself.  Such a node is resolved
+ * by default-dns - a plain IP from the WAN lease, dialled directly - and the
+ * log names it.  Every other choice is left exactly as configured, including
+ * an overseas DNS server behind a node with a literal address, or behind a
+ * different node. */
+
+function as_list(value) {
+	return isEmpty(value) ? [] : (type(value) === 'array' ? value : [ value ]);
+}
+
+/* The ids of the nodes an outbound reference dials through. */
+function outbound_node_ids(ref, dm) {
+	const ids = [];
+
+	for (let name in as_list(ref)) {
+		const rn = ConfigQuery.find_by_name(dm.routing.nodes, name);
+		if (rn)
+			push(ids, ...((rn.node === 'urltest') ? as_list(rn.urltest_nodes) : [ rn.node ]));
+	}
+
+	return ids;
+}
+
+function is_literal_address(addr) {
+	const host = replace(addr || '', /^\[|\]$/g, '');
+	return isValidCIDR(host, 4) || isValidCIDR(host, 6);
+}
+
+/* `built` maps a node id to { node, object, cfg }: the domain node, the
+ * outbound / endpoint emitted for it, and the routing_node it came from (null
+ * for a plain urltest member).  Rewrites object.domain_resolver in place. */
+function guard_node_bootstrap(dm, ctx, built) {
+	/* The DNS server that looks this node up, or null when nothing here does:
+	 * a literal address, or a node behind another outbound, where the name
+	 * travels through the detour (sing-box's dialer.NewWithOptions; WireGuard
+	 * resolves its peer itself either way). */
+	const resolver_of = (entry) => {
+		if (entry.node.type === 'direct' || is_literal_address(entry.node.address))
+			return null;
+		if (!isEmpty(entry.cfg?.domain_resolver))
+			return entry.cfg.domain_resolver;
+		if (!isEmpty(entry.cfg?.outbound) && entry.node.type !== 'wireguard')
+			return null;
+		return ctx.default_outbound_dns;
+	};
+
+	/* Declared up front: the two walks below call themselves and each other,
+	 * and ucode refuses a reference to a const that is still being set. */
+	let dial_needs, lookup_needs;
+
+	/* Does dialling node `id` need node `target`?  `nodes` are the nodes
+	 * already on this path; meeting one of those again is a circle that does
+	 * not run through the target, and that node's own turn deals with it. */
+	dial_needs = (id, target, nodes) => {
+		if (id === target)
+			return true;
+
+		const entry = built[id];
+		if (!entry || (id in nodes))
+			return false;
+
+		const path = [ ...nodes, id ];
+		for (let next in outbound_node_ids(entry.cfg?.outbound, dm))
+			if (dial_needs(next, target, path))
+				return true;
+
+		return lookup_needs(resolver_of(entry), target, path, []);
+	};
+
+	/* Does asking DNS server `ref` need node `target`?  `servers` are the DNS
+	 * servers already on this path, so a server list that refers to itself
+	 * (which sing-box refuses on its own) still ends. */
+	lookup_needs = (ref, target, nodes, servers) => {
+		/* default-dns is not in the list: it is dialled directly by IP. */
+		const server = (ref in servers) ? null : ConfigQuery.find_by_name(dm.dns.servers || [], ref);
+		if (!server)
+			return false;
+
+		for (let id in outbound_node_ids(server.outbound, dm))
+			if (dial_needs(id, target, nodes))
+				return true;
+
+		/* The server's own host name, see append_custom_dns(). */
+		if (is_literal_address(server.server) || pinned_addresses(server))
+			return false;
+		return lookup_needs(server.address_resolver || (server.address_strategy ? ctx.dns_default_server : null),
+			target, nodes, [ ...servers, ref ]);
+	};
+
+	for (let id, entry in built) {
+		const ref = resolver_of(entry);
+		if (!lookup_needs(ref, id, [], []))
+			continue;
+
+		entry.object.domain_resolver = {
+			server: 'default-dns',
+			strategy: entry.cfg?.domain_strategy
+		};
+		warn(sprintf("homeproxy: node '%s': its address cannot be looked up through '%s' (%s), because that DNS server is only reachable once this node is connected; using 'Default DNS (issued by WAN)' for it.\n",
+			entry.cfg?.label || entry.node.name || id,
+			ConfigQuery.find_by_name(dm.dns.servers, ref).label || ref,
+			isEmpty(entry.cfg?.domain_resolver) ? 'Default outbound DNS' : 'Domain resolver'));
+	}
+}
+
 /* --- custom-mode outbound building (routing_node iteration) ------------- */
 
 function buildCustomOutbounds(dm, config, ctx, direct_overrides) {
 	const outbounds = config.outbounds;
 	const endpoints = config.endpoints;
 	const mark = ctx.self_mark;
+	const built = {};
 	let urltest_nodes = [],
 	    routing_nodes = [];
 
@@ -270,6 +393,7 @@ function buildCustomOutbounds(dm, config, ctx, direct_overrides) {
 						strategy: cfg.domain_strategy
 					};
 				push(endpoints, endpoint);
+				built[cfg.node] = { node: outbound, object: endpoint, cfg };
 			} else {
 				const ob = generate_outbound(outbound, mark, direct_overrides);
 
@@ -284,6 +408,7 @@ function buildCustomOutbounds(dm, config, ctx, direct_overrides) {
 						strategy: cfg.domain_strategy
 					};
 				push(outbounds, ob);
+				built[cfg.node] = { node: outbound, object: ob, cfg };
 			}
 			push(routing_nodes, cfg.node);
 		}
@@ -291,11 +416,17 @@ function buildCustomOutbounds(dm, config, ctx, direct_overrides) {
 
 	for (let i in filter (urltest_nodes, (l) => !~index(routing_nodes, l))) {
 		const urltest_node = ConfigQuery.node_by_id(dm, i) || {};
-		if (urltest_node.type === 'wireguard')
-			push(endpoints, generate_endpoint(urltest_node, ctx));
-		else
-			push(outbounds, generate_outbound(urltest_node, mark, direct_overrides));
+		const is_endpoint = (urltest_node.type === 'wireguard');
+		const object = is_endpoint
+			? generate_endpoint(urltest_node, ctx)
+			: generate_outbound(urltest_node, mark, direct_overrides);
+
+		push(is_endpoint ? endpoints : outbounds, object);
+		if (object)
+			built[i] = { node: urltest_node, object, cfg: null };
 	}
+
+	guard_node_bootstrap(dm, ctx, built);
 }
 
 /* --- public entry ------------------------------------------------------ */

@@ -576,6 +576,17 @@ else
 	FAILED=1
 fi
 
+# A node whose host name is looked up through a DNS server behind that same
+# node never connects again once the cached address is gone.  Same staging
+# tree: the guard sits in generator/outbound.uc.
+cp "$ROOT/tests/ucode/test_node_bootstrap.uc" "$WORK/gen_common/"
+if ( cd "$WORK/gen_common" && ucode -L "$WORK/gen_common" test_node_bootstrap.uc 2>/dev/null ); then
+	echo "PASS: node bootstrap guard"
+else
+	echo "FAIL: node bootstrap guard"
+	FAILED=1
+fi
+
 echo "== golden inbound snapshot =="
 # PR-04: the server-side counterpart. Before this the server path had no
 # snapshot, which is how the fixture's unused `listen_port` option survived

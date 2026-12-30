@@ -34,6 +34,38 @@ hp_net_wait_wan() {
 	done
 }
 
+# hp_net_wan_networks
+# Print the logical networks whose coming up may bring a new WAN resolver, one
+# per line, for service_triggers.  That is `wan` wherever a network of that name
+# exists - it is the logical name even for a PPPoE uplink.  A router whose
+# uplink is called something else is served by the networks of the firewall's
+# wan zone; the IPv6 companions of an uplink are left out, or every address
+# renewal there would restart sing-box as well.
+#
+# Loads the firewall config, so call it in a subshell: $(hp_net_wan_networks).
+hp_net_wan_networks() {
+	if [ -z "$(uci -q get network.wan)" ]; then
+		config_load firewall
+		config_foreach hp_net_wan_zone_networks zone | grep . && return 0
+	fi
+
+	echo wan
+}
+
+hp_net_wan_zone_networks() {
+	local zone_name zone_networks network
+	config_get zone_name "$1" name
+	[ "$zone_name" = "wan" ] || return 0
+
+	config_get zone_networks "$1" network
+	for network in $zone_networks; do
+		case "$(uci -q get "network.$network.proto")" in
+		""|none|dhcpv6|6in4|6to4|6rd) ;;
+		*) echo "$network" ;;
+		esac
+	done
+}
+
 # hp_net_try <描述> <命令...>
 # Run a step that may legitimately fail, logging the wrapped message.
 hp_net_try() {

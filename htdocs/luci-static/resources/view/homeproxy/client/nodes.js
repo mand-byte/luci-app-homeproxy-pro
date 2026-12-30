@@ -56,14 +56,13 @@ function renderRoutingNodes(ctx) {
 	so.editable = true;
 
 	so = ss.option(form.ListValue, 'domain_resolver', _('Domain resolver'),
-		_('For resolving domain name in the server address.'));
+		_('For resolving domain name in the server address. If this DNS server is reached through the node itself, the default DNS is used instead, and the log says so.'));
 	so.load = function(section_id) {
 		delete this.keylist;
 		delete this.vallist;
 
 		this.value('', _('Default'));
 		this.value('default-dns', _('Default DNS (issued by WAN)'));
-		this.value('system-dns', _('System DNS'));
 		uci.sections('homeproxy', 'dns_server', (res) => {
 			if (res.enabled === '1')
 				this.value(res['.name'], res.label);
@@ -285,7 +284,6 @@ function renderDnsServers(ctx) {
 
 		this.value('', _('None'));
 		this.value('default-dns', _('Default DNS (issued by WAN)'));
-		this.value('system-dns', _('System DNS'));
 		uci.sections('homeproxy', 'dns_server', (res) => {
 			if (res['.name'] !== section_id && res.enabled === '1')
 				this.value(res['.name'], res.label);

@@ -220,13 +220,12 @@ function render(ctx) {
 	so.rmempty = false;
 
 	so = ss.option(form.ListValue, 'default_outbound_dns', _('Default outbound DNS'),
-		_('Default DNS server for resolving domain name in the server address.'));
+		_('Default DNS server for resolving domain name in the server address. A node that this DNS server is reached through is resolved by the default DNS instead, and the log names it.'));
 	so.load = function(section_id) {
 		delete this.keylist;
 		delete this.vallist;
 
 		this.value('default-dns', _('Default DNS (issued by WAN)'));
-		this.value('system-dns', _('System DNS'));
 		uci.sections('homeproxy', 'dns_server', (res) => {
 			if (res.enabled === '1')
 				this.value(res['.name'], res.label);

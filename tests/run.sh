@@ -166,6 +166,10 @@ echo "== crontab permissions =="
 # procd creates it 0600.
 sh "$ROOT/tests/runtime/test_crontab_perms.sh" "$ROOT" "$WORK_ROOT/crontab-perms" || FAILED=1
 
+echo "== WAN networks behind the reload trigger =="
+# Pure shell: uci and the config_* helpers are stubbed.
+sh "$ROOT/tests/runtime/test_wan_networks.sh" "$ROOT" || FAILED=1
+
 echo "== resource update verification (B2) =="
 # Pure shell: uclient-fetch / jsonfilter / ucode / uci / flock are stubbed and the
 # script's absolute paths are rewritten into a sandbox, so this drives the

@@ -195,7 +195,6 @@ function renderRuleSection(s, kind, self) {
 				delete this.vallist;
 
 				this.value('default-dns', _('Default DNS (issued by WAN)'));
-				this.value('system-dns', _('System DNS'));
 				uci.sections('homeproxy', 'dns_server', (res) => {
 					if (res.enabled === '1')
 						this.value(res['.name'], res.label);
@@ -415,7 +414,6 @@ function renderRuleSection(s, kind, self) {
 
 				this.value('', _('Default'));
 				this.value('default-dns', _('Default DNS (issued by WAN)'));
-				this.value('system-dns', _('System DNS'));
 				uci.sections('homeproxy', 'dns_server', (res) => {
 					if (res.enabled === '1')
 						this.value(res['.name'], res.label);
