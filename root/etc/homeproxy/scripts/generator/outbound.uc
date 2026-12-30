@@ -242,7 +242,10 @@ function buildMainOutbounds(dm, config, ctx, direct_overrides) {
  * and the log names it.  A urltest group leads to each of its members: the one
  * that answers now may be down later, and then a DNS server behind the group
  * waits for the members it is supposed to look up.  Everything else is left as
- * configured, including an overseas DNS server behind a different node. */
+ * configured, including an overseas DNS server behind a different node.
+ *
+ * The start of the service waits for this, so no walk below visits a node or a
+ * server twice. */
 
 function as_list(value) {
 	return isEmpty(value) ? [] : (type(value) === 'array' ? value : [ value ]);
@@ -271,48 +274,71 @@ function is_literal_address(addr) {
  * for a plain urltest member).  Rewrites object.domain_resolver in place. */
 function guard_node_bootstrap(dm, ctx, built) {
 	/* What answers a lookup that names no server: the DNS rules decide.  Which
-	 * rule matches is not known here, so each of their servers counts. */
-	const routed_dns = [
+	 * rule matches is not known here, so each server that a rule asks counts.
+	 * Actions like `reject` ask none, unless the rule filters by address. */
+	const routed_dns = uniq([
 		ctx.dns_default_server,
-		...map(filter(dm.dns.rules || [], (rule) => rule.enabled), (rule) => rule.server)
-	];
+		...map(filter(dm.dns.rules || [], (rule) => rule.enabled
+			&& (rule.action in ['route', 'evaluate', 'resolve']
+				|| !isEmpty(rule.ip_cidr) || strToBool(rule.ip_is_private))), (rule) => rule.server)
+	]);
 
 	/* The DNS servers that look a host name up when it is dialled with these
 	 * options (sing-box common/dialer, NewWithOptions): the resolver set for
 	 * it, or the default one when it is dialled directly.  Behind another
 	 * outbound the name travels along and the far end resolves it - except for
 	 * the outbounds that need an address: `direct` looks it up like any other
-	 * dial, WireGuard and SOCKS4 ask the DNS rules.  `seen` ends a chain of
-	 * direct nodes that leads back to itself, which sing-box refuses. */
-	let name_servers;
-	name_servers = (resolver, outbound, seen) => {
-		if (!isEmpty(resolver))
-			return [ resolver ];
-		if (isEmpty(outbound) || outbound === 'direct-out')
-			return [ ctx.default_outbound_dns ];
+	 * dial, WireGuard and SOCKS4 ask the DNS rules. */
+	const name_servers = (resolver, outbound) => {
+		const refs = [], seen = {}, dials = [ { resolver, outbound } ];
+		let routed = false;
 
-		const refs = [];
-		for (let id in outbound_node_ids(outbound, dm)) {
-			const via = built[id];
-			if (!via || seen[id])
+		for (let i = 0; i < length(dials); i++) {
+			const dial = dials[i];
+			if (!isEmpty(dial.resolver)) {
+				push(refs, dial.resolver);
 				continue;
-			if (via.node.type === 'direct')
-				push(refs, ...name_servers(via.cfg?.domain_resolver, via.cfg?.outbound, { ...seen, [id]: true }));
-			else if (via.node.type === 'wireguard'
-			         || (via.node.type === 'socks' && via.node.protocol_options?.version === '4'))
-				push(refs, ...routed_dns);
+			}
+			if (isEmpty(dial.outbound) || dial.outbound === 'direct-out') {
+				push(refs, ctx.default_outbound_dns);
+				continue;
+			}
+
+			for (let id in outbound_node_ids(dial.outbound, dm)) {
+				const via = built[id];
+				if (!via || seen[id])
+					continue;
+				seen[id] = true;
+				if (via.node.type === 'direct')
+					push(dials, { resolver: via.cfg?.domain_resolver, outbound: via.cfg?.outbound });
+				else if (via.node.type === 'wireguard'
+				         || (via.node.type === 'socks' && via.node.protocol_options?.version === '4'))
+					routed = true;
+			}
 		}
+
+		return uniq(routed ? [ ...refs, ...routed_dns ] : refs);
+	};
+
+	/* The DNS servers this node needs before it can be dialled.  WireGuard
+	 * resolves its peer itself, also behind another outbound.  The same goes
+	 * for an ECH configuration that is not given (common/tls/ech.go): it is
+	 * fetched from the DNS even when the address itself needs no lookup. */
+	const node_servers = (entry) => {
+		const resolver = entry.cfg?.domain_resolver, ech = entry.object.tls?.ech;
+		const refs = [];
+
+		if (entry.node.type !== 'direct' && !is_literal_address(entry.node.address))
+			push(refs, ...name_servers(resolver, (entry.node.type === 'wireguard') ? null : entry.cfg?.outbound));
+		if (ech?.enabled && isEmpty(ech.config) && isEmpty(ech.config_path))
+			push(refs, ...name_servers(resolver));
+
 		return refs;
 	};
 
-	/* The DNS servers that look this node up.  WireGuard resolves its peer
-	 * itself, also behind another outbound. */
-	const node_servers = (entry) => {
-		if (entry.node.type === 'direct' || is_literal_address(entry.node.address))
-			return [];
-		return name_servers(entry.cfg?.domain_resolver,
-			(entry.node.type === 'wireguard') ? null : entry.cfg?.outbound, {});
-	};
+	const lookups = {};
+	for (let id, entry in built)
+		lookups[id] = node_servers(entry);
 
 	/* The ids of all nodes that asking DNS server `ref` can lead to, as an
 	 * object.  Every node and every server is visited once, and the answer is
@@ -339,7 +365,7 @@ function guard_node_bootstrap(dm, ctx, built) {
 				outbound = server.outbound;
 				refs = (is_literal_address(server.server) || pinned_addresses(server)) ? []
 					: name_servers(server.address_resolver || (server.address_strategy ? ctx.dns_default_server : null),
-						outbound, {});
+						outbound);
 			} else {
 				if (ids[next.node])
 					continue;
@@ -349,7 +375,7 @@ function guard_node_bootstrap(dm, ctx, built) {
 				if (!entry)
 					continue;
 				outbound = entry.cfg?.outbound;
-				refs = node_servers(entry);
+				refs = lookups[next.node];
 			}
 
 			for (let id in outbound_node_ids(outbound, dm))
@@ -363,7 +389,7 @@ function guard_node_bootstrap(dm, ctx, built) {
 	};
 
 	for (let id, entry in built) {
-		const ref = filter(node_servers(entry), (server) => !isEmpty(server) && nodes_behind(server)[id])[0];
+		const ref = filter(lookups[id], (server) => !isEmpty(server) && nodes_behind(server)[id])[0];
 		if (!ref)
 			continue;
 
@@ -371,7 +397,7 @@ function guard_node_bootstrap(dm, ctx, built) {
 			server: 'default-dns',
 			strategy: entry.cfg?.domain_strategy
 		};
-		warn(sprintf("homeproxy: node '%s': its address cannot be looked up through '%s', because that DNS server is reached through this node; using 'Default DNS (issued by WAN)' for it.\n",
+		warn(sprintf("homeproxy: node '%s' cannot be looked up through '%s', because that DNS server is reached through this node; using 'Default DNS (issued by WAN)' for it.\n",
 			entry.cfg?.label || entry.node.name || id,
 			ConfigQuery.find_by_name(dm.dns.servers, ref).label || ref));
 	}

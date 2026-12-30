@@ -34,6 +34,13 @@ function node(id, address, type_name, protocol_options) {
 	};
 }
 
+/* TLS with ECH; without a configuration sing-box fetches it from the DNS. */
+function ech_node(id, address, config) {
+	return { ...node(id, address, 'trojan'), tls: {
+		enabled: '1', server_name: 'ech.example.net', reality: {}, utls: {}, ech: { enabled: '1', config }
+	} };
+}
+
 const NODES = [
 	node('jp', 'JP.example.net'),
 	node('us', 'us.example.net'),
@@ -42,7 +49,9 @@ const NODES = [
 	node('wg', 'wg.example.net', 'wireguard'),
 	node('dir', null, 'direct'),
 	node('s4', '203.0.113.4', 'socks', { version: '4' }),
-	node('s5', '203.0.113.5', 'socks', { version: '5' })
+	node('s5', '203.0.113.5', 'socks', { version: '5' }),
+	ech_node('ech', '203.0.113.6'),
+	ech_node('echc', '203.0.113.7', '-----BEGIN ECH CONFIGS-----')
 ];
 
 function rn(name, node_id, extra) {
@@ -154,6 +163,19 @@ expect('DNS server with a host name and no resolver of its own', {
 	servers: [ dns('doh', 'direct-out', { server: 'doh.example.org' }), dns('over', 'rjp') ]
 }, { jp: FIXED });
 
+expect('ECH configuration fetched through the node itself, though its address is an IP', {
+	nodes: [ rn('rech', 'ech') ], servers: [ dns('over', 'rech') ], resolver: 'over'
+}, { ech: FIXED });
+
+expect('the same behind another outbound', {
+	nodes: [ rn('rech', 'ech', { outbound: 'rsg' }), rn('rsg', 'sg') ], servers: [ dns('over', 'rech') ], resolver: 'over'
+}, { ech: FIXED, sg: null });
+
+expect('an address filter makes a reject rule ask its server', {
+	nodes: [ rn('rjp', 'jp', { outbound: 'rs4' }), rn('rs4', 's4') ], servers: [ dns('over', 'rjp') ],
+	rules: [ { enabled: true, action: 'reject', server: 'over', ip_cidr: ['10.0.0.0/8'] } ]
+}, { jp: FIXED, s4: null });
+
 expect('a group whose member with a literal address may go down', {
 	nodes: [ rn('rauto', 'urltest', { urltest_nodes: ['sg', 'jp'] }) ], servers: [ dns('over', 'rauto') ], resolver: 'over'
 }, { sg: null, jp: FIXED });
@@ -185,6 +207,15 @@ expect('kept: a node chained behind another outbound resolves remotely', {
 	nodes: [ rn('rjp', 'jp', { outbound: 'rsg' }), rn('rsg', 'sg') ], servers: [ dns('over', 'rjp') ], resolver: 'over'
 }, { jp: null, sg: null });
 
+expect('kept: the ECH configuration is given', {
+	nodes: [ rn('rech', 'echc') ], servers: [ dns('over', 'rech') ], resolver: 'over'
+}, { echc: null });
+
+expect('kept: a reject rule asks no server, whatever was left in the field', {
+	nodes: [ rn('rjp', 'jp', { outbound: 'rs4' }), rn('rs4', 's4') ], servers: [ dns('over', 'rjp') ],
+	rules: [ { enabled: true, action: 'reject', server: 'over' } ]
+}, { jp: null, s4: null });
+
 expect('kept: SOCKS5 passes the name on', {
 	nodes: [ rn('rjp', 'jp', { outbound: 'rs5' }), rn('rs5', 's5') ], servers: [ dns('over', 'rjp') ], resolver: 'over', final: 'over'
 }, { jp: null, s5: null });
@@ -209,6 +240,26 @@ expect('large groups: only the one that carries the DNS server moves', {
 	nodes: [ rn('rfirst', 'urltest', { urltest_nodes: first }), rn('rsecond', 'urltest', { urltest_nodes: second }) ],
 	servers: [ dns('over', 'rfirst') ], resolver: 'over'
 }, { ...want_first, ...want_second });
+
+/* Direct nodes that detour through groups of direct nodes, layer by layer: one
+ * path per layer and member, so only a walk that remembers its nodes ends. */
+const layers = [];
+for (let l = 0; l < 12; l++) {
+	const members = map([0, 1, 2, 3], (k) => `l${l}x${k}`);
+	for (let id in members) {
+		push(NODES, node(id, null, 'direct'));
+		push(layers, rn('r' + id, id, { outbound: (l < 11) ? `rl${l + 1}` : 'direct-out' }));
+	}
+	push(layers, rn('rl' + l, 'urltest', { urltest_nodes: members }));
+}
+const layered = resolvers({
+	nodes: [ rn('rjp', 'jp', { outbound: 'rl0' }), ...layers ], servers: [ dns('over', 'rjp') ], resolver: 'over'
+});
+checks++;
+if (layered.jp !== FIXED) {
+	failures++;
+	printf('FAIL layers of direct nodes: got %.J\n', layered.jp);
+}
 
 /* --- where default-dns sends its queries ------------------------------- */
 
