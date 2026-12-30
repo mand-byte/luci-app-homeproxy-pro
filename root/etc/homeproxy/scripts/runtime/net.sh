@@ -40,18 +40,22 @@ hp_net_wait_wan() {
 # exists - it is the logical name even for a PPPoE uplink.  A router whose
 # uplink is called something else is served by the networks of the firewall's
 # wan zone; the IPv6 companions of an uplink are left out, or every address
-# renewal there would restart sing-box as well.
+# renewal there would restart sing-box as well - unless they are all there is.
 #
 # Loads the firewall config, so call it in a subshell: $(hp_net_wan_networks).
 hp_net_wan_networks() {
+	local networks="wan"
+
 	if [ -z "$(uci -q get network.wan)" ]; then
 		config_load firewall
-		config_foreach hp_net_wan_zone_networks zone | grep . && return 0
+		networks="$(config_foreach hp_net_wan_zone_networks zone 4)"
+		[ -n "$networks" ] || networks="$(config_foreach hp_net_wan_zone_networks zone 6)"
 	fi
 
-	echo wan
+	echo "${networks:-wan}"
 }
 
+# <zone section> <4|6>: the zone's IPv6-only networks for 6, the others for 4.
 hp_net_wan_zone_networks() {
 	local zone_name zone_networks network
 	config_get zone_name "$1" name
@@ -60,8 +64,9 @@ hp_net_wan_zone_networks() {
 	config_get zone_networks "$1" network
 	for network in $zone_networks; do
 		case "$(uci -q get "network.$network.proto")" in
-		""|none|dhcpv6|6in4|6to4|6rd) ;;
-		*) echo "$network" ;;
+		""|none) ;;
+		dhcpv6|6in4|6to4|6rd) [ "$2" = "4" ] || echo "$network" ;;
+		*) [ "$2" = "6" ] || echo "$network" ;;
 		esac
 	done
 }

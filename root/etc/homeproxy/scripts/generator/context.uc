@@ -40,20 +40,23 @@
 import { isEmpty, isValidCIDR, strToInt } from '../homeproxy.uc';
 
 /* Pick the resolver default-dns sends its queries to from the interface list
- * of `ubus call network.interface dump`; null when no uplink offers one that
+ * of `ubus call network.interface dump`; null when the uplink offers none that
  * can be used, and build_context() then falls back to a public resolver.
  *
- * The interface named `wan` comes first.  A router whose uplink has another
- * name is served by the interfaces that carry a default route, lowest metric
- * first and IPv4 before IPv6: node names have to resolve through this server,
- * so it has to be the one the uplink in use hands out.
+ * The uplink is the interface called `wan` wherever there is one, up or not:
+ * the server of a VPN or a backup line is no substitute for a `wan` that hands
+ * out none, it may not answer on the way a direct query takes.  A router whose
+ * uplink has another name is served by the interfaces that carry a default
+ * route, lowest metric first and IPv4 before IPv6, WireGuard tunnels excepted.
  *
  * An address of the router itself is skipped (`option dns '127.0.0.1'` on wan,
  * for a resolver running beside dnsmasq).  dnsmasq forwards to sing-box, so
  * asking it from here would send every node lookup in a circle. */
 export function pick_wan_dns(interfaces) {
+	interfaces ||= [];
+
 	const own = {};
-	for (let iface in (interfaces || []))
+	for (let iface in interfaces)
 		for (let addr in [
 			...(iface['ipv4-address'] || []),
 			...(iface['ipv6-address'] || []),
@@ -65,14 +68,15 @@ export function pick_wan_dns(interfaces) {
 	const usable = (server) => (isValidCIDR(server, 4) || isValidCIDR(server, 6))
 		&& !own[server] && !match(server, /^(127\.|0\.0\.0\.0$|::1?$|fe80:)/i);
 
-	const uplinks = filter(interfaces || [], (iface) => iface.up && iface.interface === 'wan');
-	for (let target in ['0.0.0.0', '::'])
-		push(uplinks, ...sort(filter(interfaces || [], (iface) => iface.up
-			&& length(filter(iface.route || [], (r) => r.target === target && r.mask === 0))),
-			(a, b) => (a.metric || 0) - (b.metric || 0)));
+	const uplinks = filter(interfaces, (iface) => iface.interface === 'wan');
+	if (!length(uplinks))
+		for (let target in ['0.0.0.0', '::'])
+			push(uplinks, ...sort(filter(interfaces, (iface) => !(iface.proto in ['wireguard', 'amneziawg'])
+				&& length(filter(iface.route || [], (r) => r.target === target && r.mask === 0))),
+				(a, b) => (a.metric || 0) - (b.metric || 0)));
 
 	for (let iface in uplinks)
-		for (let server in (iface['dns-server'] || []))
+		for (let server in (iface.up ? (iface['dns-server'] || []) : []))
 			if (usable(server))
 				return server;
 

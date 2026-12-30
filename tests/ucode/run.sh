@@ -578,9 +578,10 @@ fi
 
 # A node whose host name is looked up through a DNS server behind that same
 # node never connects again once the cached address is gone.  Same staging
-# tree: the guard sits in generator/outbound.uc.
+# tree: the guard sits in generator/outbound.uc.  The limit is part of the test:
+# the walk runs on every start, and it must not grow with the number of nodes.
 cp "$ROOT/tests/ucode/test_node_bootstrap.uc" "$WORK/gen_common/"
-if ( cd "$WORK/gen_common" && ucode -L "$WORK/gen_common" test_node_bootstrap.uc 2>/dev/null ); then
+if ( cd "$WORK/gen_common" && timeout 60 ucode -L "$WORK/gen_common" test_node_bootstrap.uc 2>/dev/null ); then
 	echo "PASS: node bootstrap guard"
 else
 	echo "FAIL: node bootstrap guard"

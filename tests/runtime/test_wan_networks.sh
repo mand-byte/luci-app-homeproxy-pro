@@ -21,7 +21,7 @@ uci() {
 	esac
 }
 config_load() { [ "$1" = "firewall" ]; }
-config_foreach() { for zone in $ZONES; do "$1" "$zone"; done; }
+config_foreach() { for zone in $ZONES; do "$1" "$zone" "$3"; done; }
 config_get() {
 	case "$3" in
 	name) eval "$1=\"\$2\"" ;;
@@ -48,6 +48,9 @@ expect "a network called wan" "wan"
 NET_wan='' NET_telecom=pppoe NET_telecom6=dhcpv6
 ZONE_wan="telecom telecom6 lte"
 expect "uplinks with other names, without the IPv6 companion" "telecom lte"
+
+ZONE_wan="telecom6"
+expect "an IPv6-only uplink" "telecom6"
 
 ZONE_wan=""
 expect "nothing to go by" "wan"
